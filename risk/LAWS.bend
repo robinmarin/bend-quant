@@ -153,7 +153,7 @@ law link_models_ir_sym:
   for +j: Nat
   {mm_get(R.link_models_ir(locs, joint, rho), i, j) == mm_get(R.link_models_ir(locs, joint, rho), j, i) : Maybe<&2, F32>}
 
-# ---------------------------------------------------------------- 2. Strict Causality (4 laws, plus oos_returns_row)
+# ---------------------------------------------------------------- 2. Strict Causality (5 laws, plus oos_returns_row)
 
 law scan_causal:
   for ~A: Data
@@ -165,6 +165,16 @@ law scan_causal:
   for +xs: List<&2, A>
   for +s: S
   {R.list_take(B, k, C.scan(~A, ~B, ~S, ~next, ~out, xs, s)) == C.scan(~A, ~B, ~S, ~next, ~out, R.list_take(A, k, xs), s) : List<&2, B>}
+
+law causal_idio_weights_causal:
+  for +t: U32
+  for +t2: U32
+  for +n: U32
+  for +rows: List<&2, List<&2, F32>>
+  for +hl: F32
+  for +fl: F32
+  for +k: Nat
+  {R.list_take(L.Vec, k, R.causal_idio_weights(L.Mat{t, n, rows}, hl, fl)) == R.causal_idio_weights(L.Mat{t2, n, R.list_take(List<&2, F32>, k, rows)}, hl, fl) : List<&2, L.Vec>}
 
 law winsorize_log_mad_causal:
   for +t: U32
@@ -512,3 +522,41 @@ law rolling_stat_zero_window:
   for cfg: R.StatConfig
   for +am: U32
   {R.rolling_statistical_models(r, 0, cfg, am) == None{} : Maybe<&2, List<&2, P.FactorModel>>}
+
+law estimate_fser_causal_mismatch:
+  for +t: U32
+  for +n: U32
+  for rows: List<&2, List<&2, F32>>
+  for +bs: List<&2, L.Mat>
+  for opt_cons: Maybe<&2, R.CSConstraint>
+  for +hl: F32
+  for +fl: F32
+  for h: {U32.is_eq(U32.from_nat(List.length(&2, L.Mat, bs)), t) == False{} : Bool}
+  {R.estimate_factor_series_causal(L.Mat{t, n, rows}, bs, opt_cons, hl, fl) == None{} : Maybe<&2, R.FactorSeries>}
+
+law rolling_fund_from_series_mismatch:
+  for +tf: U32
+  for +k: U32
+  for frows: List<&2, List<&2, F32>>
+  for +tr: U32
+  for +n: U32
+  for rrows: List<&2, List<&2, F32>>
+  for +bs: List<&2, L.Mat>
+  for +win: U32
+  for cfg: R.FundConfig
+  for h: {U32.is_eq(tf, tr) == False{} : Bool}
+  {R.rolling_fundamental_from_series(R.FactorSeries{L.Mat{tf, k, frows}, L.Mat{tr, n, rrows}}, bs, win, cfg) == None{} : Maybe<&2, List<&2, P.FactorModel>>}
+
+law rolling_hybrid_from_series_mismatch:
+  for +tf: U32
+  for +k: U32
+  for frows: List<&2, List<&2, F32>>
+  for +tr: U32
+  for +n: U32
+  for rrows: List<&2, List<&2, F32>>
+  for +bs: List<&2, L.Mat>
+  for +win: U32
+  for fcfg: R.FundConfig
+  for scfg: R.StatConfig
+  for h: {U32.is_eq(tf, tr) == False{} : Bool}
+  {R.rolling_hybrid_from_series(R.FactorSeries{L.Mat{tf, k, frows}, L.Mat{tr, n, rrows}}, bs, win, fcfg, scfg) == None{} : Maybe<&2, List<&2, P.FactorModel>>}

@@ -13,16 +13,16 @@ The types and defs in the API table below are the public ones. Every other def i
 
 ## What is proved and what is tested
 
-`LAWS.bend` states 47 laws and `PROOF.bend` proves all of them under `bend PROOF.bend --verdict` (Lean-verified BendTT kernel) with zero `@unsafe` and no IO imports: 24 structural laws over every input and 23 dimension/parameter guards.
+`LAWS.bend` states 51 laws and `PROOF.bend` proves all of them under `bend PROOF.bend --verdict` (Lean-verified BendTT kernel) with zero `@unsafe` and no IO imports: 25 structural laws over every input and 26 dimension/parameter guards.
 
 Structural laws (every input):
 
 - **Exact symmetry (11 laws):** `mirror_upper_sym`, `symmetrize_sym`, `sample_cov_sym`, `ewma_cov_sym`, `shrink_to_identity_sym`, `ledoit_wolf_sym`, `psd_project_sym`, `dcc_cov_sym`, `cov_newey_west_sym`, `cov_autocorr_cohen_sym` and `link_models_ir_sym` prove bit-for-bit `L.Mat.get(M, i, j) == L.Mat.get(M, j, i)` for every covariance estimator.
-- **Strict causality (4 laws):** `scan_causal`, `winsorize_log_mad_causal`, `make_windows_get` and `make_windows_causal`. The first `k` output rows of `winsorize_log_mad` depend only on the first `k` input rows. Window `j` of width `w` is rows `j .. j + w - 1`, so the first `k` windows depend only on the first `k + w - 1` rows.
+- **Strict causality (5 laws):** `scan_causal`, `causal_idio_weights_causal`, `winsorize_log_mad_causal`, `make_windows_get` and `make_windows_causal`. The first `k` outputs of `causal_idio_weights` and `winsorize_log_mad` depend only on the first `k` input rows (and `causal_idio_weights` lags each day's Pass-2 inverse-variance WLS weight by 1 day, using only prior residuals). Window `j` of width `w` is rows `j .. j + w - 1`, so the first `k` windows depend only on the first `k + w - 1` rows.
 - **No-lookahead evaluation (7 laws):** `qdist_pairs`, `mahalanobis_pairs`, `mvp_pairs` and `portfolio_vol_pairs` show that each public evaluator runs its per-period metric over exactly the pairs from `pair_oos_fm` / `pair_oos_fmw`. `pair_oos_fm_row` and `pair_oos_fmw_row` show that pair `i` is `fms[i]` (and `weights[i]`) with `returns[i + 1]`. `oos_returns_row` covers rolling models: row `1 + j` of `oos_returns(R, w)` is row `j + w` of `R`, the first row after model `j`'s window.
 - **Parallel-sequential equivalence (2 laws):** `pmap_seq` and `pseq_get` prove that fork-join `pmap` (64 tasks at $T \ge 64$) gives the same list as sequential `pseq` for every input.
 
-Dimension & parameter guards (23 laws): `symmetrize`, `qdist`, `mvp_test`, `rotate_model`, `project_model`, `pushout_loadings`, `group_risk_decomp`, `qlike`, `vol_mse`, `bias_stat`, `mahalanobis_test`, `beta_error`, `cross_sectional_wls`, `cross_sectional_constrained`, `cross_sectional_ridge`, `fit_fundamental_model`, `rebase_currency`, `pca_svd`, `eigenfactor_turnover`, `align_sign`, `subspace_distance`, `impute_loadings_ts` and `rolling_statistical_models` return `None` on incompatible headers or invalid parameters. They compare headers only.
+Dimension & parameter guards (26 laws): `symmetrize`, `qdist`, `mvp_test`, `rotate_model`, `project_model`, `pushout_loadings`, `group_risk_decomp`, `qlike`, `vol_mse`, `bias_stat`, `mahalanobis_test`, `beta_error`, `cross_sectional_wls`, `cross_sectional_constrained`, `cross_sectional_ridge`, `fit_fundamental_model`, `rebase_currency`, `pca_svd`, `eigenfactor_turnover`, `align_sign`, `subspace_distance`, `impute_loadings_ts`, `rolling_statistical_models`, `estimate_factor_series_causal`, `rolling_fundamental_from_series` and `rolling_hybrid_from_series` return `None` on incompatible headers or invalid parameters. They compare headers only.
 
 To score rolling models out of sample, pair them with `oos_returns`, not the full return matrix:
 
@@ -137,8 +137,12 @@ def main() -> IO(Unit):
 | `R.cross_sectional_constrained(b, r, weights, cons)` | Ch 6.2.1: Heston–Rouwenhorst KKT-constrained WLS $C^\top f = d$ (handles rank-deficient $B$) |
 | `R.cross_sectional_ridge(b, r, weights, delta)`, `R.cross_sectional_ridgeless(b, r, weights, tol)` | Ch 6.2.1: augmented-QR ridge and minimum-norm pseudoinverse WLS |
 | `R.estimate_factor_series(bs, returns, weights_list, opt_cons)` | multi-period cross-sectional WLS factor & residual panels (`pmap`) |
+| `R.causal_idio_weights(resid, hl_idio, eig_floor)` | strictly causal 1-day-lagged EWMA Pass-2 inverse-variance WLS weights (`C.scan`) |
+| `R.estimate_factor_series_causal(returns, bs, opt_cons, hl_idio, eig_floor)` | single-pass causal 2-pass cross-sectional WLS factor & residual series (`pmap`) |
 | `R.fit_fundamental_model(returns, bs, opt_cons, cfg)` | end-to-end 2-pass fundamental factor model estimator returning `FundModelFit` |
-| `R.rolling_fundamental_models(returns, bs_list, window, opt_cons, cfg)` | causal rolling-window fundamental factor models (`pmap`) |
+| `R.rolling_fundamental_models(returns, bs_list, window, opt_cons, cfg)` | causal rolling-window fundamental factor models (`pmap`, per-window 2-pass WLS) |
+| `R.rolling_fundamental_from_series(fs, bs_list, window, cfg)` | fast rolling fundamental models from precomputed `FactorSeries` (`pmap`, zero per-window WLS QR) |
+| `R.rolling_hybrid_from_series(fs, bs_list, window, fcfg, scfg)` | fast rolling Push-Out Hybrid models (fundamental + residual statistical PCA) from `FactorSeries` (`pmap`) |
 
 ### Ch 7: Statistical factor models, PCA/SVD, RMT & alignment
 
@@ -167,7 +171,7 @@ def main() -> IO(Unit):
 
 ```sh
 cd risk
-bend PROOF.bend --verdict                  # 47/47 Lean-verified BendTT proofs (0 @unsafe, 0 IO)
+bend PROOF.bend --verdict                  # 51/51 Lean-verified BendTT proofs (0 @unsafe, 0 IO)
 python3 check.py                           # numerical cross-check vs NumPy/SciPy/sklearn/statsmodels
 cd bench && mkdir -p out
 bend bench_risk.bend -o out/bench_risk

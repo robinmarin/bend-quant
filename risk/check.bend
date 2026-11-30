@@ -387,6 +387,15 @@ def run_ch6a(rf: Result<&1, &1, U32 & String, L.Mat>, reps: Result<&1, &1, U32 &
 
 # ---- Mode 3: Chapter 6b (Cross-Sectional Regressions & Fundamental Model) ----
 
+def run_ch6b.fast(mfs: Maybe<&2, R.FactorSeries>, +bs: List<&2, L.Mat>, +win: U32, +cfg1: R.FundConfig, scfg: R.StatConfig) -> String:
+  match mfs:
+    case Some{+fs}:
+      s_rf = show_mfms(R.rolling_fundamental_from_series(fs, bs, win, cfg1))
+      s_rh = show_mfms(R.rolling_hybrid_from_series(fs, bs, win, cfg1, scfg))
+      s_rf ++ s_rh
+    case None{}:
+      "NONE\nNONE\n"
+
 def run_ch6b.go(+b: L.Mat, +r: L.Vec, +w: L.Vec, +brd: L.Mat, ccon: L.Mat, dcon: L.Vec, +bs: List<&2, L.Mat>, +rets: L.Mat, wmat: L.Mat, ps: L.Vec, +win: U32) -> String:
   L.Mat{_, n, wrows} = wmat
   L.Vec{_, +pxs} = ps
@@ -395,7 +404,9 @@ def run_ch6b.go(+b: L.Mat, +r: L.Vec, +w: L.Vec, +brd: L.Mat, ccon: L.Mat, dcon:
   ws = rows_to_vecs(wrows, n)
   cons = mk_cons(ccon, dcon)
   cfg0 = mk_fcfg(20.0, 40.0, 20.0, 2, 0.1, 0.15, 10.0, True{}, True{}, 1.0e-8)
-  cfg1 = mk_fcfg(20.0, 20.0, 20.0, 0, 0.0, 0.0, 10.0, False{}, False{}, 1.0e-8)
+  +cfg1 = mk_fcfg(20.0, 20.0, 20.0, 0, 0.0, 0.0, 10.0, False{}, False{}, 1.0e-8)
+  scfg = mk_scfg(2, 0, 0.0, 0.0, 0, 1.0, 0.0, 0.0, False{}, 1.0e-8)
+  +mfs_c = R.estimate_factor_series_causal(rets, bs, None{}, 20.0, 1.0e-8)
   s0 = show_csreg(R.cross_sectional_wls(b, r, w))
   s1 = show_csreg(R.cross_sectional_constrained(brd, r, w, cons))
   s2 = show_csreg(R.cross_sectional_ridge(b, r, w, delta))
@@ -403,7 +414,9 @@ def run_ch6b.go(+b: L.Mat, +r: L.Vec, +w: L.Vec, +brd: L.Mat, ccon: L.Mat, dcon:
   s4 = show_fseries(R.estimate_factor_series(bs, rets, ws, None{}))
   s5 = show_fundfit(R.fit_fundamental_model(rets, bs, None{}, cfg0))
   s6 = show_mfms(R.rolling_fundamental_models(rets, bs, win, None{}, cfg1))
-  s0 ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6
+  s7 = show_fseries(mfs_c)
+  s8 = run_ch6b.fast(mfs_c, bs, win, cfg1, scfg)
+  s0 ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8
 
 def run_ch6b(rb: Result<&1, &1, U32 & String, L.Mat>, rr: Result<&1, &1, U32 & String, L.Vec>, rw: Result<&1, &1, U32 & String, L.Vec>, rbrd: Result<&1, &1, U32 & String, L.Mat>, rcc: Result<&1, &1, U32 & String, L.Mat>, rdc: Result<&1, &1, U32 & String, L.Vec>, rbs: Result<&1, &1, U32 & String, List<&2, L.Mat>>, rrets: Result<&1, &1, U32 & String, L.Mat>, rwm: Result<&1, &1, U32 & String, L.Mat>, rps: Result<&1, &1, U32 & String, L.Vec>, +win: U32) -> String:
   match rb rr rw rbrd rcc rdc rbs rrets rwm rps:
@@ -497,7 +510,10 @@ def run_edge() -> String:
   s7 = show_pca(R.pca_svd(m22, 0, 0.0, False{}))
   s8 = show_mfms(R.rolling_statistical_models(m22, 0, R.StatConfig.default(1), 0))
   s9 = show_rebase(R.rebase_currency(m23, m22, 0))
-  s0 ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9
+  s10 = show_fseries(R.estimate_factor_series_causal(m22, Nil{}, None{}, 20.0, 1.0e-8))
+  s11 = show_mfms(R.rolling_fundamental_from_series(R.FactorSeries{m22, m22}, Nil{}, 2, R.FundConfig.default()))
+  s12 = show_mfms(R.rolling_hybrid_from_series(R.FactorSeries{m22, m22}, Nil{}, 0, R.FundConfig.default(), R.StatConfig.default(1)))
+  s0 ++ s1 ++ s2 ++ s3 ++ s4 ++ s5 ++ s6 ++ s7 ++ s8 ++ s9 ++ s10 ++ s11 ++ s12
 
 # ---- CLI dispatch ----
 
