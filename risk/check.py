@@ -820,6 +820,9 @@ def test_ch6b():
         g_fser = par.read_fser()
         g_ffit = par.read_fundfit()
         g_roll = par.read_fms()
+        g_fser_c = par.read_fser()
+        g_roll_fast = par.read_fms()
+        g_roll_hyb = par.read_fms()
 
     B, R, W = b.astype(np.float64), r.astype(np.float64), w.astype(np.float64)
     Brd, Cc, Dc = brd.astype(np.float64), ccon.astype(np.float64), dcon.astype(np.float64)
@@ -858,6 +861,60 @@ def test_ch6b():
         ref_fser[ti] = ft
         ref_rser[ti] = Rt - Bt @ ft
 
+    # Causal 2-pass WLS factor series reference
+    lam_c = np.exp(-np.log(2.0) / 20.0)
+    ref_e1 = np.empty((t, n))
+    for ti in range(t):
+        Bt = bs[ti].astype(np.float64)
+        Rt = rets[ti].astype(np.float64)
+        f1 = np.linalg.solve(Bt.T @ Bt, Bt.T @ Rt)
+        ref_e1[ti] = Rt - Bt @ f1
+    ref_fc = np.empty((t, k))
+    ref_ec = np.empty((t, n))
+    v_ew = None
+    for ti in range(t):
+        Bt = bs[ti].astype(np.float64)
+        Rt = rets[ti].astype(np.float64)
+        if v_ew is None:
+            wt = np.ones(n)
+            v_ew = ref_e1[ti] ** 2
+        else:
+            wt = 1.0 / np.maximum(v_ew, 1e-8)
+            v_ew = lam_c * v_ew + (1.0 - lam_c) * (ref_e1[ti] ** 2)
+        f2 = np.linalg.solve(Bt.T @ (Bt * wt[:, None]), Bt.T @ (wt * Rt))
+        ref_fc[ti] = f2
+        ref_ec[ti] = Rt - Bt @ f2
+
+    # Fast rolling fundamental from series reference (all t - win + 1 windows)
+    w_ew_win = ewma_w_ref(win, 20.0)
+    rf_b_err, rf_cf_err, rf_iv_err, rf_sym, rf_psd = 0.0, 0.0, 0.0, 0.0, 0.0
+    for j, fm in enumerate(g_roll_fast):
+        Fj = ref_fc[j:j + win]
+        Ej = ref_ec[j:j + win]
+        cf_ref = (Fj.T * w_ew_win) @ Fj
+        ev, evec = np.linalg.eigh(0.5 * (cf_ref + cf_ref.T))
+        cf_ref = (evec * np.maximum(ev, 1e-8)) @ evec.T
+        iv_ref = np.maximum(np.sum((Ej ** 2) * w_ew_win[:, None], axis=0), 1e-8)
+        rf_b_err = max(rf_b_err, rel_err(fm["b"], bs[j + win - 1].astype(np.float64)))
+        rf_cf_err = max(rf_cf_err, rel_err(fm["cov_f"], cf_ref))
+        rf_iv_err = max(rf_iv_err, rel_err(fm["idio_var"], iv_ref))
+        rf_sym = max(rf_sym, float(np.max(np.abs(fm["cov_f"] - fm["cov_f"].T))))
+        rf_psd = max(rf_psd, float(max(0.0, -np.min(np.linalg.eigvalsh(fm["cov_f"])))))
+
+    # Fast rolling push-out hybrid checks: expanded K = k + 2, sym/PSD, orthogonality B^T D_fund^{-1} H = 0
+    rh_k_err, rh_sym, rh_psd, rh_idio_pos, rh_orth = 0.0, 0.0, 0.0, 0.0, 0.0
+    for j, fm in enumerate(g_roll_hyb):
+        rh_k_err = max(rh_k_err, abs(fm["b"].shape[1] - (k + 2)))
+        rh_sym = max(rh_sym, float(np.max(np.abs(fm["cov_f"] - fm["cov_f"].T))))
+        rh_psd = max(rh_psd, float(max(0.0, -np.min(np.linalg.eigvalsh(fm["cov_f"])))))
+        rh_idio_pos = max(rh_idio_pos, float(max(0.0, -np.min(fm["idio_var"]))))
+        Bf = fm["b"][:, :k]
+        H = fm["b"][:, k:]
+        Df = g_roll_fast[j]["idio_var"]
+        orth = Bf.T @ (H / Df[:, None])
+        scale = np.linalg.norm(Bf / np.sqrt(Df)[:, None]) * np.linalg.norm(H / np.sqrt(Df)[:, None]) + 1e-12
+        rh_orth = max(rh_orth, float(np.linalg.norm(orth) / scale))
+
     # Verify rolling count = t - win + 1 and last model matches single fit
     errs = {
         "wls_f": rel_err(g_wls["f_ret"], ref_wls_f),
@@ -875,6 +932,20 @@ def test_ch6b():
         "fundfit_psd": float(max(0.0, -np.min(np.linalg.eigvalsh(g_ffit["model"]["cov_f"])))),
         "fundfit_idio_pos": float(max(0.0, -np.min(g_ffit["model"]["idio_var"]))),
         "rolling_len": abs(len(g_roll) - (t - win + 1)),
+        "causal_fser_f": rel_err(g_fser_c["f_rets"], ref_fc),
+        "causal_fser_res": rel_err(g_fser_c["resid"], ref_ec),
+        "roll_fast_len": abs(len(g_roll_fast) - (t - win + 1)),
+        "roll_fast_b": rf_b_err,
+        "roll_fast_cov_f": rf_cf_err,
+        "roll_fast_idio": rf_iv_err,
+        "roll_fast_sym": rf_sym,
+        "roll_fast_psd": rf_psd,
+        "roll_hyb_len": abs(len(g_roll_hyb) - (t - win + 1)),
+        "roll_hyb_k": rh_k_err,
+        "roll_hyb_sym": rh_sym,
+        "roll_hyb_psd": rh_psd,
+        "roll_hyb_idio_pos": rh_idio_pos,
+        "roll_hyb_orth": rh_orth,
     }
     report("ch6b_cross_sectional_and_fundamental", errs, tol=5e-4)
 
@@ -1072,8 +1143,8 @@ def test_ch7():
 # ===================================================================== Edge cases
 def test_edge():
     lines = [l for l in run_cli(5) if l.strip()]
-    assert len(lines) == 10 and all(l == "NONE" for l in lines), f"Expected 10 NONEs, got {lines}"
-    print("[PASS] edge_cases_and_mismatch_guards: 10/10 returned NONE")
+    assert len(lines) == 13 and all(l == "NONE" for l in lines), f"Expected 13 NONEs, got {lines}"
+    print("[PASS] edge_cases_and_mismatch_guards: 13/13 returned NONE")
 
 
 def main():

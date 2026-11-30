@@ -2575,3 +2575,156 @@ def rolling_fundamental_models(returns: L.Mat, +bs_list: List<&2, L.Mat>, +windo
   +nb = U32.from_nat(List.length(&2, L.Mat, bs_list))
   +ok = Bool.and(U32.is_eq(nb, t), Bool.and(U32.is_gt(window, 0), Bool.and(U32.is_ge(t, window), U32.is_gt(n, 0))))
   roll_fund.chk(ok, rows, bs_list, t, n, window, opt_cons, cfg)
+
+# ---- Single-Pass Causal Fundamental Series & Fast Rolling Estimators ----
+# Eliminates the Wx redundant WLS QR recomputation on overlapping windows by running
+# Pass-1 and causal Pass-2 cross-sectional WLS once across all T periods, then
+# running rolling covariance / push-out hybrid fits in parallel from precomputed FactorSeries.
+
+type EwmaWState is Data:
+  EwmaWState{n: U32, lam: F32, oml: F32, eig_floor: F32, has_obs: Bool, var_row: List<&2, F32>}
+
+def ewma_w.step_row(prev: List<&2, F32>, cur: List<&2, F32>, +lam: F32, +oml: F32) -> List<&2, F32>:
+  match prev cur:
+    case Con{p, pt} Con{+c, ct}:
+      ((lam * p) + (oml * (c * c)) : F32) <> ewma_w.step_row(pt, ct, lam, oml)
+    case _ _:
+      Nil{}
+
+def ewma_w.next_var(has_obs: Bool, prev: List<&2, F32>, cur: List<&2, F32>, +lam: F32, +oml: F32) -> List<&2, F32>:
+  match has_obs:
+    case False{}:
+      C.list_sq(cur)
+    case True{}:
+      ewma_w.step_row(prev, cur, lam, oml)
+
+def ewma_w.out_vec(has_obs: Bool, prev: List<&2, F32>, +n: U32, +fl: F32) -> L.Vec:
+  match has_obs:
+    case False{}:
+      L.Vec.ones(n)
+    case True{}:
+      L.Vec{n, list_inv(C.floor_list(prev, fl))}
+
+def ewma_w.next(st: EwmaWState, r_row: List<&2, F32>) -> EwmaWState:
+  EwmaWState{n, +lam, +oml, fl, has_obs, prev} = st
+  EwmaWState{n, lam, oml, fl, True{}, ewma_w.next_var(has_obs, prev, r_row, lam, oml)}
+
+def ewma_w.out(st: EwmaWState, _: List<&2, F32>) -> L.Vec:
+  EwmaWState{n, _, _, fl, has_obs, prev} = st
+  ewma_w.out_vec(has_obs, prev, n, fl)
+
+def ewma_w.lam(+hl: F32) -> F32:
+  Bool.pick(F32, F32.is_gt(hl, 0.0), F32.exp((F32.neg(0.69314718) / hl : F32)), 0.0)
+
+def ewma_w.init(+n: U32, +hl: F32, +fl: F32) -> EwmaWState:
+  +lam = ewma_w.lam(hl)
+  EwmaWState{n, lam, (1.0 - lam : F32), fl, False{}, Nil{}}
+
+# Strictly causal lagged EWMA Pass-2 inverse-variance WLS weights built on C.scan:
+# day 0 gets L.Vec.ones(n); day t >= 1 gets 1 / max(ewma_var_{t-1}, eig_floor),
+# depending strictly on resid[0 .. t-1]. Proved causal in PROOF.bend.
+def causal_idio_weights(resid: L.Mat, +hl_idio: F32, +eig_floor: F32) -> List<&2, L.Vec>:
+  L.Mat{_, +n, rows} = resid
+  C.scan(~List<&2, F32>, ~L.Vec, ~EwmaWState, ~ewma_w.next, ~ewma_w.out, rows, ewma_w.init(n, hl_idio, eig_floor))
+
+def est_fser_causal.pass2(mfs1: Maybe<&2, FactorSeries>, returns: L.Mat, bs: List<&2, L.Mat>, opt_cons: Maybe<&2, CSConstraint>, +hl_idio: F32, +eig_floor: F32) -> Maybe<&2, FactorSeries>:
+  match mfs1:
+    case Some{FactorSeries{_, resid1}}:
+      +w2 = causal_idio_weights(resid1, hl_idio, eig_floor)
+      estimate_factor_series(bs, returns, w2, opt_cons)
+    case None{}:
+      None{}
+
+def est_fser_causal.chk(ok: Bool, +returns: L.Mat, +bs: List<&2, L.Mat>, +opt_cons: Maybe<&2, CSConstraint>, +t: U32, +n: U32, +hl_idio: F32, +eig_floor: F32) -> Maybe<&2, FactorSeries>:
+  match ok:
+    case True{}:
+      +w1 = List.replicate(L.Vec, U32.to_nat(t), L.Vec.ones(n))
+      est_fser_causal.pass2(estimate_factor_series(bs, returns, w1, opt_cons), returns, bs, opt_cons, hl_idio, eig_floor)
+    case False{}:
+      None{}
+
+# Two-pass causal cross-sectional WLS factor & residual series over all T periods:
+# runs Pass 1 (equal weights) and Pass 2 (strictly causal lagged EWMA idio weights) once in parallel.
+def estimate_factor_series_causal(+returns: L.Mat, +bs: List<&2, L.Mat>, opt_cons: Maybe<&2, CSConstraint>, +hl_idio: F32, +eig_floor: F32) -> Maybe<&2, FactorSeries>:
+  L.Mat{+t, +n, _} = returns
+  +nb = U32.from_nat(List.length(&2, L.Mat, bs))
+  +ok = Bool.and(U32.is_eq(nb, t), Bool.and(U32.is_gt(t, 0), Bool.and(U32.is_gt(n, 0), F32.is_gt(eig_floor, 0.0))))
+  est_fser_causal.chk(ok, returns, bs, opt_cons, t, n, hl_idio, eig_floor)
+
+type SeriesWin is Data:
+  SeriesWin{f_rows: List<&2, List<&2, F32>>, r_rows: List<&2, List<&2, F32>>, b_last: L.Mat}
+
+type SeriesFundCtx is Data:
+  SeriesFundCtx{w: U32, n: U32, k: U32, cfg: FundConfig}
+
+type SeriesHybridCtx is Data:
+  SeriesHybridCtx{w: U32, n: U32, k: U32, fcfg: FundConfig, scfg: StatConfig}
+
+def zip_series_wins(fwins: List<&2, List<&2, List<&2, F32>>>, rwins: List<&2, List<&2, List<&2, F32>>>, bwins: List<&2, List<&2, L.Mat>>, +b_empty: L.Mat) -> List<&2, SeriesWin>:
+  match fwins rwins bwins:
+    case Con{fw, ft} Con{rw, rt} Con{bw, bt}:
+      SeriesWin{fw, rw, last_mat(bw, b_empty)} <> zip_series_wins(ft, rt, bt, b_empty)
+    case _ _ _:
+      Nil{}
+
+def series_fund_fit(ctx: SeriesFundCtx, win: SeriesWin) -> Maybe<&2, P.FactorModel>:
+  SeriesFundCtx{+w, n, k, cfg} = ctx
+  SeriesWin{f_rows, r_rows, b_last} = win
+  fund_win_fit.extract(fund_fit.pass2(Some{FactorSeries{L.Mat{w, k, f_rows}, L.Mat{w, n, r_rows}}}, b_last, cfg))
+
+def roll_fund_ser.chk(ok: Bool, f_rows: List<&2, List<&2, F32>>, r_rows: List<&2, List<&2, F32>>, bs_list: List<&2, L.Mat>, +t: U32, +n: U32, +k: U32, +window: U32, cfg: FundConfig) -> Maybe<&2, List<&2, P.FactorModel>>:
+  match ok:
+    case True{}:
+      +cnt = ((t - window) + 1 : U32)
+      +fwins = make_windows(List<&2, F32>, U32.to_nat(cnt), f_rows, U32.to_nat(window))
+      +rwins = make_windows(List<&2, F32>, U32.to_nat(cnt), r_rows, U32.to_nat(window))
+      +bwins = make_windows(L.Mat, U32.to_nat(cnt), bs_list, U32.to_nat(window))
+      +wins = zip_series_wins(fwins, rwins, bwins, L.Mat.zeros(n, k))
+      seq_maybe(P.FactorModel, pmap(~SeriesWin, ~Maybe<&2, P.FactorModel>, ~SeriesFundCtx, ~series_fund_fit, wins, cnt, SeriesFundCtx{window, n, k, cfg}))
+    case False{}:
+      None{}
+
+# Fast rolling fundamental models from precomputed FactorSeries (zero per-window WLS QR):
+# pairs directly with oos_returns(returns, window).
+def rolling_fundamental_from_series(fs: FactorSeries, +bs_list: List<&2, L.Mat>, +window: U32, cfg: FundConfig) -> Maybe<&2, List<&2, P.FactorModel>>:
+  FactorSeries{L.Mat{+tf, +k, f_rows}, L.Mat{+tr, +n, r_rows}} = fs
+  +nb = U32.from_nat(List.length(&2, L.Mat, bs_list))
+  +ok = Bool.and(U32.is_eq(tf, tr), Bool.and(U32.is_eq(nb, tf), Bool.and(U32.is_gt(window, 0), Bool.and(U32.is_ge(tf, window), Bool.and(U32.is_gt(n, 0), U32.is_gt(k, 0))))))
+  roll_fund_ser.chk(ok, f_rows, r_rows, bs_list, tf, n, k, window, cfg)
+
+def series_hyb.combine(mfm: Maybe<&2, P.FactorModel>, mstat: Maybe<&2, StatModelFit>) -> Maybe<&2, P.FactorModel>:
+  match mfm mstat:
+    case Some{fm_fund} Some{StatModelFit{P.FactorModel{b_res, cov_g, new_idio}, _, _, _}}:
+      pushout_model(fm_fund, b_res, cov_g, new_idio)
+    case _ _:
+      None{}
+
+def mk_mat_raw(+m: U32, +n: U32, rows: List<&2, List<&2, F32>>) -> L.Mat:
+  L.Mat{m, n, rows}
+
+def series_hybrid_fit(ctx: SeriesHybridCtx, win: SeriesWin) -> Maybe<&2, P.FactorModel>:
+  SeriesHybridCtx{+w, +n, k, fcfg, scfg} = ctx
+  SeriesWin{f_rows, +r_rows, b_last} = win
+  +r_mat = mk_mat_raw(w, n, r_rows)
+  +mfm = fund_win_fit.extract(fund_fit.pass2(Some{FactorSeries{L.Mat{w, k, f_rows}, r_mat}}, b_last, fcfg))
+  series_hyb.combine(mfm, fit_statistical_model(r_mat, scfg))
+
+def roll_hyb_ser.chk(ok: Bool, f_rows: List<&2, List<&2, F32>>, r_rows: List<&2, List<&2, F32>>, bs_list: List<&2, L.Mat>, +t: U32, +n: U32, +k: U32, +window: U32, fcfg: FundConfig, scfg: StatConfig) -> Maybe<&2, List<&2, P.FactorModel>>:
+  match ok:
+    case True{}:
+      +cnt = ((t - window) + 1 : U32)
+      +fwins = make_windows(List<&2, F32>, U32.to_nat(cnt), f_rows, U32.to_nat(window))
+      +rwins = make_windows(List<&2, F32>, U32.to_nat(cnt), r_rows, U32.to_nat(window))
+      +bwins = make_windows(L.Mat, U32.to_nat(cnt), bs_list, U32.to_nat(window))
+      +wins = zip_series_wins(fwins, rwins, bwins, L.Mat.zeros(n, k))
+      seq_maybe(P.FactorModel, pmap(~SeriesWin, ~Maybe<&2, P.FactorModel>, ~SeriesHybridCtx, ~series_hybrid_fit, wins, cnt, SeriesHybridCtx{window, n, k, fcfg, scfg}))
+    case False{}:
+      None{}
+
+# Fast rolling Push-Out Hybrid models from precomputed FactorSeries (fundamental + residual statistical PCA):
+# pairs directly with oos_returns(returns, window).
+def rolling_hybrid_from_series(fs: FactorSeries, +bs_list: List<&2, L.Mat>, +window: U32, fcfg: FundConfig, scfg: StatConfig) -> Maybe<&2, List<&2, P.FactorModel>>:
+  FactorSeries{L.Mat{+tf, +k, f_rows}, L.Mat{+tr, +n, r_rows}} = fs
+  +nb = U32.from_nat(List.length(&2, L.Mat, bs_list))
+  +ok = Bool.and(U32.is_eq(tf, tr), Bool.and(U32.is_eq(nb, tf), Bool.and(U32.is_gt(window, 0), Bool.and(U32.is_ge(tf, window), Bool.and(U32.is_gt(n, 0), U32.is_gt(k, 0))))))
+  roll_hyb_ser.chk(ok, f_rows, r_rows, bs_list, tf, n, k, window, fcfg, scfg)

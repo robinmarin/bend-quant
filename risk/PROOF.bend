@@ -1,4 +1,4 @@
-# Proofs of every law in LAWS.bend (41 laws total).
+# Proofs of every law in LAWS.bend (51 laws total).
 # Checked with `bend PROOF.bend --verdict` (zero @unsafe, zero IO).
 import Base
 import bend-quant-linalg@0.1.1.0/linalg.bend as L
@@ -624,6 +624,9 @@ def Laws.scan_causal(A, B, S, next, out, k, xs, s):
       %Laws.scan_causal(~A, ~B, ~S, ~next, ~out, p, t, next(s, x)) : {out(s, x) <> R.list_take(B, p, C.scan(~A, ~B, ~S, ~next, ~out, t, next(s, x))) == out(s, x) <> _ : List<&2, B>}
       {==}
 
+def Laws.causal_idio_weights_causal(t, t2, n, rows, hl, fl, k):
+  Laws.scan_causal(~List<&2, F32>, ~L.Vec, ~R.EwmaWState, ~R.ewma_w.next, ~R.ewma_w.out, k, rows, R.ewma_w.init(n, hl, fl))
+
 def take_idem(-A: Data, k: Nat, xs: List<&2, A>) -> {R.list_take(A, k, R.list_take(A, k, xs)) == R.list_take(A, k, xs) : List<&2, A>}:
   match k xs:
     case 0n _:
@@ -952,6 +955,20 @@ def Laws.impute_ts_mismatch(ta, ma, arows, tf, kf, frows, h):
 
 def Laws.rolling_stat_zero_window(r, cfg, am):
   L.Mat{+t, +n, rows} = r
+  {==}
+
+def Laws.estimate_fser_causal_mismatch(t, n, rows, bs, opt_cons, hl, fl, h):
+  %Equal.sym(Bool, U32.is_eq(U32.from_nat(List.length(&2, L.Mat, bs)), t), False{}, h) : {R.est_fser_causal.chk(Bool.and(_, Bool.and(U32.is_gt(t, 0), Bool.and(U32.is_gt(n, 0), F32.is_gt(fl, 0.0)))), L.Mat{t, n, rows}, bs, opt_cons, t, n, hl, fl) == None{} : Maybe<&2, R.FactorSeries>}
+  {==}
+
+def Laws.rolling_fund_from_series_mismatch(tf, k, frows, tr, n, rrows, bs, win, cfg, h):
+  +nb = U32.from_nat(List.length(&2, L.Mat, bs))
+  %Equal.sym(Bool, U32.is_eq(tf, tr), False{}, h) : {R.roll_fund_ser.chk(Bool.and(_, Bool.and(U32.is_eq(nb, tf), Bool.and(U32.is_gt(win, 0), Bool.and(U32.is_ge(tf, win), Bool.and(U32.is_gt(n, 0), U32.is_gt(k, 0)))))), frows, rrows, bs, tf, n, k, win, cfg) == None{} : Maybe<&2, List<&2, P.FactorModel>>}
+  {==}
+
+def Laws.rolling_hybrid_from_series_mismatch(tf, k, frows, tr, n, rrows, bs, win, fcfg, scfg, h):
+  +nb = U32.from_nat(List.length(&2, L.Mat, bs))
+  %Equal.sym(Bool, U32.is_eq(tf, tr), False{}, h) : {R.roll_hyb_ser.chk(Bool.and(_, Bool.and(U32.is_eq(nb, tf), Bool.and(U32.is_gt(win, 0), Bool.and(U32.is_ge(tf, win), Bool.and(U32.is_gt(n, 0), U32.is_gt(k, 0)))))), frows, rrows, bs, tf, n, k, win, fcfg, scfg) == None{} : Maybe<&2, List<&2, P.FactorModel>>}
   {==}
 
 # ---------------------------------------------------------------- Public evaluators run over the OOS pairs
