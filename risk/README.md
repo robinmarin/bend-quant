@@ -3,8 +3,8 @@
 Factor model transformations, out-of-sample risk evaluation, fundamental factor models & covariance estimation (Ledoit–Wolf, DCC, STVU, Newey–West/Cohen HAC, Cai clustering, causal log-MAD winsorization, multi-region linking, currency rebasing), and statistical factor models (PCA/SVD, fast subspace SVD, PPCA, RMT shrinkage, Bai–Ng, Procrustes alignment) in Bend, following Giuseppe Paleologo's *The Elements of Quantitative Investing* (Chapters 4–7). [DESIGN.md](DESIGN.md) explains the numerical and architectural choices, and [bench/README.md](bench/README.md) has the timings behind them.
 
 ```bend
-import bend-quant-risk@0.1.1.0/risk.bend as R
-import bend-quant-risk@0.1.1.0/io.bend as RI
+import bend-quant-risk@0.1.2.0/risk.bend as R
+import bend-quant-risk@0.1.2.0/io.bend as RI
 ```
 
 From a clone, import `./risk/risk.bend` and `./risk/io.bend` instead. All public types are `Data` and operate directly on `bend-quant-linalg@0.1.1.0`'s `Vec`/`Mat` and `bend-quant-portfolio@0.1.1.0`'s `FactorModel` with zero conversion boilerplate. Return panels are `T × N` (`L.Mat`), where row `t` is the one-period return over `(t - 1, t]`.
@@ -42,8 +42,8 @@ Fit a two-stage weighted statistical factor model (`K = 15`) on a `250 × 500` r
 import Base
 import bend-quant-linalg@0.1.1.0/linalg.bend as L
 import bend-quant-portfolio@0.1.1.0/portfolio.bend as P
-import bend-quant-risk@0.1.1.0/risk.bend as R
-import bend-quant-risk@0.1.1.0/io.bend as RI
+import bend-quant-risk@0.1.2.0/risk.bend as R
+import bend-quant-risk@0.1.2.0/io.bend as RI
 
 def fit_and_summarize(rr: Result<&1, &1, U32 & String, L.Mat>) -> String:
   match rr:
